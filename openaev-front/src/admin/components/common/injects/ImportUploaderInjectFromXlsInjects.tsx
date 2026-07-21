@@ -22,10 +22,10 @@ import { initSorting, type Page } from '../../../../components/common/queryable/
 import { buildSearchPagination } from '../../../../components/common/queryable/QueryableUtils';
 import { useFormatter } from '../../../../components/i18n';
 import {
-  type ImportMapper,
   type ImportMessage,
   type ImportTestSummary,
   type InjectsImportInput,
+  type RawPaginationImportMapper,
 } from '../../../../utils/api-types';
 import { zodImplement } from '../../../../utils/Zod';
 import { InjectContext } from '../Context';
@@ -124,13 +124,13 @@ const ImportUploaderInjectFromXlsInjects: FunctionComponent<Props> = ({
       sorts: initSorting('import_mapper_name'),
       textSearch: value,
       size: 10,
-    })).then((result: { data: Page<ImportMapper> }) => {
+    })).then((result: { data: Page<RawPaginationImportMapper> }) => {
       const { data } = result;
 
       const options: MapperOption[] = data.content.map(
         m => ({
           id: m.import_mapper_id,
-          label: m.import_mapper_name,
+          label: m.import_mapper_name ?? '',
           isHint: false,
         }));
 

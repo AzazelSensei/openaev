@@ -2,11 +2,11 @@ import { type FunctionComponent, useEffect, useState } from 'react';
 
 import { fetchMapper, updateMapper } from '../../../../../actions/mapper/mapper-actions';
 import Loader from '../../../../../components/Loader';
-import { type ImportMapper, type ImportMapperUpdateInput, type RawPaginationImportMapper } from '../../../../../utils/api-types';
+import { type ImportMapperOutput, type ImportMapperUpdateInput, type RawPaginationImportMapper } from '../../../../../utils/api-types';
 import MapperForm from './MapperForm';
 
 interface XlsMapperUpdateComponentProps {
-  xlsMapper: ImportMapper;
+  xlsMapper: ImportMapperOutput;
   onUpdate?: (result: RawPaginationImportMapper) => void;
   handleClose: () => void;
 }
@@ -20,10 +20,10 @@ const XlsMapperUpdateComponent: FunctionComponent<XlsMapperUpdateComponentProps>
     import_mapper_name: xlsMapper.import_mapper_name ?? '',
     import_mapper_inject_type_column: xlsMapper.import_mapper_inject_type_column ?? '',
     import_mapper_inject_importers: xlsMapper.import_mapper_inject_importers?.map(i => ({
-      inject_importer_injector_contract: i.inject_importer_injector_contract,
-      inject_importer_type_value: i.inject_importer_type_value,
+      inject_importer_injector_contract: i.inject_importer_injector_contract ?? '',
+      inject_importer_type_value: i.inject_importer_type_value ?? '',
       inject_importer_rule_attributes: i.inject_importer_rule_attributes?.map(r => ({
-        rule_attribute_name: r.rule_attribute_name,
+        rule_attribute_name: r.rule_attribute_name ?? '',
         rule_attribute_columns: r.rule_attribute_columns,
         rule_attribute_default_value: r.rule_attribute_default_value,
         rule_attribute_additional_config: r.rule_attribute_additional_config,
@@ -32,7 +32,7 @@ const XlsMapperUpdateComponent: FunctionComponent<XlsMapperUpdateComponentProps>
   };
 
   const onSubmit = (data: ImportMapperUpdateInput) => {
-    updateMapper(xlsMapper.import_mapper_id, data).then(
+    updateMapper(xlsMapper.import_mapper_id!, data).then(
       (result: { data: RawPaginationImportMapper }) => {
         onUpdate?.(result.data);
         return result;
@@ -61,10 +61,10 @@ const XlsMapperUpdate: FunctionComponent<XlsMapperUpdateProps> = ({
   onUpdate,
   handleClose,
 }) => {
-  const [xlsMapper, setXlsMapper] = useState<ImportMapper | null>();
+  const [xlsMapper, setXlsMapper] = useState<ImportMapperOutput | null>();
 
   useEffect(() => {
-    fetchMapper(xlsMapperId).then((result: { data: ImportMapper }) => {
+    fetchMapper(xlsMapperId).then((result: { data: ImportMapperOutput }) => {
       setXlsMapper(result.data);
     });
   }, []);

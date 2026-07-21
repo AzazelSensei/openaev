@@ -17,7 +17,7 @@ public class LoggingAspect {
 
   public static final Logger logger = LoggerFactory.getLogger(LoggingAspect.class);
 
-  private static final long EXECUTION_TIME_THRESHOLD = 500;
+  public static final long EXECUTION_TIME_THRESHOLD = 500;
 
   /**
    * This method uses Around advice which ensures that an advice can run before and after the method
