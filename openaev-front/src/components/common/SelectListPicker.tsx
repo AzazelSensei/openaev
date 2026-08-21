@@ -74,6 +74,8 @@ interface Props<T> {
   selectedIds: string[];
   /** Ids that are checked but locked (already attached, add-only flows). */
   lockedIds?: string[];
+  /** Ids disabled but not forced as checked. */
+  disabledIds?: string[];
   disableToggle?: boolean;
   onToggle: (id: string, value: T) => void;
   getId: (element: T) => string;
@@ -107,6 +109,7 @@ const SelectListPicker = <T extends object>({
   sortHelpers,
   selectedIds,
   lockedIds = [],
+  disabledIds = [],
   disableToggle = false,
   onToggle,
   getId,
@@ -254,7 +257,7 @@ const SelectListPicker = <T extends object>({
             {sortedValues.map((value) => {
               const id = getId(value);
               const locked = lockedIds.includes(id);
-              const disabled = locked || disableToggle;
+              const disabled = locked || disableToggle || disabledIds.includes(id);
               const checked = locked || selectedIds.includes(id);
               return (
                 <ListItemButton
@@ -262,6 +265,7 @@ const SelectListPicker = <T extends object>({
                   dense
                   divider
                   disabled={disabled}
+                  sx={disabled ? { '&.Mui-disabled': { pointerEvents: 'auto' } } : undefined}
                   onClick={() => onToggle(id, value)}
                 >
                   <ListItemIcon sx={{ minWidth: 32 }}>
