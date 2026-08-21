@@ -131,7 +131,7 @@ function CapabilitiesTab<T extends FieldValues>({ capabilities, capability, fiel
           <LocalPoliceOutlined sx={{ opacity: capability.capability_checkable ? 1 : 0.5 }} />
           {t(capability.capability_value)}
           {isCapabilityDisabled && (
-            <Tooltip title={t('the user can not assign or revoke the capability')}>
+            <Tooltip title={t('The user can not assign or revoke the capability')}>
               <LockOutlined
                 sx={{
                   ml: 0.5,
