@@ -1,6 +1,7 @@
 package io.openaev.service;
 
 import io.openaev.context.BulkOperationContext;
+import io.openaev.context.TxCtx;
 import io.openaev.database.model.Grant;
 import io.openaev.database.model.Inject;
 import io.openaev.rest.exception.ElementNotFoundException;
@@ -27,13 +28,20 @@ public class BulkInjectService {
   private final InjectService injectService;
   private final BulkOperationMonitor bulkOperationMonitor;
 
-  public List<Inject> bulkUpdateWithMonitoring(InjectBulkUpdateInputs input) {
+  /**
+   * {@code ctx} is only threaded through: the callers are {@code Propagation.SUPPORTS}, so the
+   * tenant scope has to reach {@link InjectService#bulkUpdateInject}, the {@code @Transactional}
+   * method that actually reads the tenant-active kill_chain_phases table.
+   */
+  public List<Inject> bulkUpdateWithMonitoring(TxCtx ctx, InjectBulkUpdateInputs input) {
     List<Inject> injectsToUpdate = resolveTargets(input);
     String operationId = bulkOperationMonitor.start("update", "injects", injectsToUpdate.size());
     try {
       List<Inject> updated =
           BulkOperationContext.runSuppressed(
-              () -> injectService.bulkUpdateInject(injectsToUpdate, input.getUpdateOperations()));
+              () ->
+                  injectService.bulkUpdateInject(
+                      ctx, injectsToUpdate, input.getUpdateOperations()));
       bulkOperationMonitor.complete(operationId);
       return updated;
     } catch (RuntimeException e) {

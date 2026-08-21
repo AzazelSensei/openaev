@@ -18,6 +18,7 @@ import io.openaev.rest.inject.service.InjectAssistantService;
 import io.openaev.rest.inject.service.InjectDuplicateService;
 import io.openaev.rest.inject.service.InjectService;
 import io.openaev.rest.inject.service.ScenarioInjectService;
+import io.openaev.rest.kill_chain_phase.KillChainPhaseInitializer;
 import io.openaev.service.*;
 import io.openaev.service.scenario.ScenarioService;
 import io.openaev.utils.mapper.InjectMapper;
@@ -101,10 +102,16 @@ public class ScenarioInjectApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.READ,
       resourceType = ResourceType.SCENARIO)
-  public Iterable<Inject> scenarioInjects(@PathVariable @NotBlank final String scenarioId) {
-    return this.injectRepository.findByScenarioId(scenarioId).stream()
-        .sorted(Inject.executionComparator)
-        .toList();
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases (tenant-active table),
+  // hydrated below before the open-in-view rendering.
+  public Iterable<Inject> scenarioInjects(
+      TxCtx ctx, @PathVariable @NotBlank final String scenarioId) {
+    List<Inject> injects =
+        this.injectRepository.findByScenarioId(scenarioId).stream()
+            .sorted(Inject.executionComparator)
+            .toList();
+    KillChainPhaseInitializer.initializeFromInjects(injects);
+    return injects;
   }
 
   @GetMapping({
@@ -116,12 +123,15 @@ public class ScenarioInjectApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.READ,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject scenarioInject(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String injectId) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
     assert scenarioId.equals(scenario.getId());
-    return injectRepository.findById(injectId).orElseThrow(ElementNotFoundException::new);
+    return hydrateKillChainPhases(
+        injectRepository.findById(injectId).orElseThrow(ElementNotFoundException::new));
   }
 
   // -- CREATE --
@@ -155,15 +165,15 @@ public class ScenarioInjectApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
   @Transactional(rollbackFor = Exception.class)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public List<Inject> createInjectsForScenario(
-      // Unused by the handler body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for the transaction (createAndSaveInjectList resolves the injector through the v2
-      // tenant-scoped injectors table) — sibling createInjectForScenario already carries this.
       TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @Valid @RequestBody List<InjectInput> inputs) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
-    return this.injectService.createAndSaveInjectList(null, scenario, inputs);
+    List<Inject> created = this.injectService.createAndSaveInjectList(null, scenario, inputs);
+    KillChainPhaseInitializer.initializeFromInjects(created);
+    return created;
   }
 
   @PostMapping({
@@ -178,16 +188,17 @@ public class ScenarioInjectApi extends RestBehavior {
   @Operation(
       summary = "Assistant to generate injects for scenario",
       description = "Generates injects based on the provided attack pattern and targets.")
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public List<Inject> generateInjectsForScenario(
-      // Unused by the handler body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for the transaction (buildInject resolves the injector through the v2 tenant-scoped
-      // injectors table).
       TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @Valid @RequestBody InjectAssistantInput input) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
-    return injectService.saveAll(
-        this.injectAssistantService.generateInjectsForScenario(scenario, input));
+    List<Inject> generated =
+        injectService.saveAll(
+            this.injectAssistantService.generateInjectsForScenario(scenario, input));
+    KillChainPhaseInitializer.initializeFromInjects(generated);
+    return generated;
   }
 
   @PostMapping({
@@ -241,11 +252,14 @@ public class ScenarioInjectApi extends RestBehavior {
       resourceId = "#injectId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.INJECT)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject updateInjectActivationForScenario(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String injectId,
       @Valid @RequestBody InjectUpdateActivationInput input) {
-    return scenarioInjectService.updateInjectActivationForScenario(scenarioId, injectId, input);
+    return hydrateKillChainPhases(
+        scenarioInjectService.updateInjectActivationForScenario(scenarioId, injectId, input));
   }
 
   // -- BULK UPDATE --
@@ -266,11 +280,14 @@ public class ScenarioInjectApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
   @LogExecutionTime
+  // SUPPORTS leaves this handler without a transaction, so ctx is threaded down to the service's
+  // own @Transactional method, which is where the tenant scope must be set.
   public List<Inject> bulkUpdateInjectsForScenario(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @RequestBody @Valid final InjectBulkUpdateInputs input) {
     input.setSimulationOrScenarioId(scenarioId);
-    return bulkInjectService.bulkUpdateWithMonitoring(input);
+    return bulkInjectService.bulkUpdateWithMonitoring(ctx, input);
   }
 
   // -- BULK DELETE --
@@ -313,5 +330,11 @@ public class ScenarioInjectApi extends RestBehavior {
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String injectId) {
     this.scenarioInjectService.deleteInject(scenarioId, injectId);
+  }
+
+  /** See {@link KillChainPhaseInitializer}: hydrate before open-in-view rendering. */
+  private static Inject hydrateKillChainPhases(Inject inject) {
+    KillChainPhaseInitializer.initializeFromInjects(List.of(inject));
+    return inject;
   }
 }

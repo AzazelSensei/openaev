@@ -7,6 +7,7 @@ import static io.openaev.helper.StreamHelper.fromIterable;
 import static io.openaev.utils.pagination.PaginationUtils.buildPaginationJPA;
 
 import io.openaev.aop.AccessControl;
+import io.openaev.context.TxCtx;
 import io.openaev.database.model.*;
 import io.openaev.database.raw.RawAttackPatternIndexing;
 import io.openaev.database.repository.AttackPatternRepository;
@@ -19,6 +20,7 @@ import io.openaev.rest.attack_pattern.form.AttackPatternUpsertInput;
 import io.openaev.rest.attack_pattern.service.AttackPatternService;
 import io.openaev.rest.exception.ElementNotFoundException;
 import io.openaev.rest.helper.RestBehavior;
+import io.openaev.rest.kill_chain_phase.KillChainPhaseInitializer;
 import io.openaev.utils.FilterUtilsJpa;
 import io.openaev.utils.pagination.SearchPaginationInput;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,17 +53,24 @@ public class AttackPatternApi extends RestBehavior {
   @GetMapping
   @Transactional
   @AccessControl(actionPerformed = Action.READ, resourceType = ResourceType.ATTACK_PATTERN)
-  public List<RawAttackPatternIndexing> attackPatterns() {
+  // This overload reads phase ids from the attack_patterns_kill_chain_phases join table, never from
+  // kill_chain_phases itself, so it needs no scope of its own. TxCtx is declared anyway because the
+  // arch-test registry pins entrypoints by name and the /search overload below genuinely needs it.
+  public List<RawAttackPatternIndexing> attackPatterns(TxCtx ctx) {
     return attackPatternRepository.rawAll();
   }
 
   @PostMapping("/search")
   @Transactional
   @AccessControl(actionPerformed = Action.SEARCH, resourceType = ResourceType.ATTACK_PATTERN)
+  // TxCtx scopes the kill chain phase association loads below to the caller's tenants.
   public Page<AttackPattern> attackPatterns(
-      @RequestBody @Valid final SearchPaginationInput searchPaginationInput) {
-    return buildPaginationJPA(
-        this.attackPatternRepository::findAll, searchPaginationInput, AttackPattern.class);
+      TxCtx ctx, @RequestBody @Valid final SearchPaginationInput searchPaginationInput) {
+    Page<AttackPattern> page =
+        buildPaginationJPA(
+            this.attackPatternRepository::findAll, searchPaginationInput, AttackPattern.class);
+    page.getContent().forEach(AttackPatternApi::initializeKillChainPhases);
+    return page;
   }
 
   @PostMapping("/search-with-ai")
@@ -84,14 +93,18 @@ public class AttackPatternApi extends RestBehavior {
       resourceId = "#attackPatternId",
       actionPerformed = Action.READ,
       resourceType = ResourceType.ATTACK_PATTERN)
-  public AttackPattern attackPattern(@PathVariable String attackPatternId) {
-    return attackPatternService.findById(attackPatternId);
+  // TxCtx scopes the kill chain phase association load to the caller's tenants.
+  public AttackPattern attackPattern(TxCtx ctx, @PathVariable String attackPatternId) {
+    return initializeKillChainPhases(attackPatternService.findById(attackPatternId));
   }
 
   @PostMapping
   @AccessControl(actionPerformed = Action.CREATE, resourceType = ResourceType.ATTACK_PATTERN)
   @Transactional(rollbackFor = Exception.class)
-  public AttackPattern createAttackPattern(@Valid @RequestBody AttackPatternCreateInput input) {
+  // TxCtx scopes the kill chain phase lookup: an id owned by another tenant resolves to nothing
+  // instead of being linked to this attack pattern.
+  public AttackPattern createAttackPattern(
+      TxCtx ctx, @Valid @RequestBody AttackPatternCreateInput input) {
     AttackPattern attackPattern = new AttackPattern();
     attackPattern.setUpdateAttributes(input);
     attackPattern.setKillChainPhases(
@@ -119,7 +132,9 @@ public class AttackPatternApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.ATTACK_PATTERN)
   @Transactional(rollbackFor = Exception.class)
+  // TxCtx scopes the kill chain phase lookup to the caller's tenants, like the create above.
   public AttackPattern updateAttackPattern(
+      TxCtx ctx,
       @NotBlank @PathVariable final String attackPatternId,
       @Valid @RequestBody AttackPatternUpdateInput input) {
     AttackPattern attackPattern =
@@ -136,8 +151,9 @@ public class AttackPatternApi extends RestBehavior {
   @PostMapping("/upsert")
   @AccessControl(actionPerformed = Action.CREATE, resourceType = ResourceType.ATTACK_PATTERN)
   @Transactional(rollbackFor = Exception.class)
+  // TxCtx scopes the kill chain phase lookups performed by the service for every upserted pattern.
   public Iterable<AttackPattern> upsertAttackPatterns(
-      @Valid @RequestBody AttackPatternUpsertInput input) {
+      TxCtx ctx, @Valid @RequestBody AttackPatternUpsertInput input) {
     List<AttackPattern> upserted = new ArrayList<>();
     List<AttackPatternCreateInput> attackPatterns = input.getAttackPatterns();
     List<AttackPatternCreateInput> patternsWithoutParent =
@@ -185,5 +201,11 @@ public class AttackPatternApi extends RestBehavior {
     return fromIterable(this.attackPatternRepository.findAllById(ids)).stream()
         .map(i -> new FilterUtilsJpa.Option(i.getId(), i.getName()))
         .toList();
+  }
+
+  /** See {@link KillChainPhaseInitializer}: hydrate the phases before open-in-view rendering. */
+  private static AttackPattern initializeKillChainPhases(AttackPattern attackPattern) {
+    KillChainPhaseInitializer.initialize(attackPattern);
+    return attackPattern;
   }
 }

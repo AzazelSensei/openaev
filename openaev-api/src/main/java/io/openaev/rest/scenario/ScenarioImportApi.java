@@ -120,6 +120,8 @@ public class ScenarioImportApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the importer's kill chain phase find-or-create and attributes the phases it
+  // creates: without it the lookup reads zero rows and the write tenant cannot be resolved.
   public void injectsImport(
       // The TxCtx parameter is not used directly; it signals the transaction aspect to set the
       // tenant scope for this write (importInjectsForScenario reads InjectorContract#
@@ -132,6 +134,6 @@ public class ScenarioImportApi extends RestBehavior {
     if (file == null || file.isEmpty()) {
       throw new UnprocessableContentException("Insufficient input: file is required");
     }
-    this.injectImportService.importInjectsForScenario(file, scenarioId);
+    this.injectImportService.importInjectsForScenario(ctx, file, scenarioId);
   }
 }

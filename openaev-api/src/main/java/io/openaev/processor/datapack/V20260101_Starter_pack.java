@@ -1,6 +1,7 @@
 package io.openaev.processor.datapack;
 
 import io.openaev.context.TenantContext;
+import io.openaev.context.TxCtx;
 import io.openaev.database.model.*;
 import io.openaev.database.repository.SettingRepository;
 import io.openaev.jsonapi.JsonApiDocument;
@@ -177,8 +178,16 @@ public class V20260101_Starter_pack extends DataPack {
         .forEach(
             resourceToAdd -> {
               try {
+                // Provisioning runs off the HTTP path: there is no request scope to resolve, so
+                // the datapack declares its own tenant as the importer's write scope.
                 this.importService.handleInputStreamFileImport(
-                    resourceToAdd.getInputStream(), null, null, asset, assetGroup, "");
+                    TxCtx.forTenant(TenantContext.getCurrentTenant()),
+                    resourceToAdd.getInputStream(),
+                    null,
+                    null,
+                    asset,
+                    assetGroup,
+                    "");
                 log.info(
                     "Successfully imported StarterPack scenario file : {}",
                     resourceToAdd.getFilename());

@@ -54,6 +54,7 @@ import io.openaev.rest.exercise.form.ExerciseSimple;
 import io.openaev.rest.inject.service.InjectDuplicateService;
 import io.openaev.rest.inject.service.InjectService;
 import io.openaev.rest.injector_contract.input.InjectorContractSearchPaginationInput;
+import io.openaev.rest.kill_chain_phase.KillChainPhaseInitializer;
 import io.openaev.rest.kill_chain_phase.response.KillChainPhaseOutput;
 import io.openaev.rest.scenario.export.ScenarioFileExport;
 import io.openaev.rest.scenario.form.ScenarioBulkProcessingInput;
@@ -183,12 +184,16 @@ public class ScenarioService {
     return savedScenario;
   }
 
+  /**
+   * {@code ctx} is not used by the body: the transaction aspect reads it to scope THIS transaction.
+   * The controller is {@code Propagation.SUPPORTS}, so it holds no transaction of its own and
+   * cannot carry the scope — it has to be set here, where the tenant-active reads actually happen:
+   * kill_chain_phases behind {@code scenario_kill_chain_phases}, and injectors behind the arsenal
+   * selection resolving injector contracts and their linked injector.
+   */
   @Transactional
   public Scenario createScenarioWithInjectorContracts(
-      // Unused by the method body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for this transaction (the arsenal selection resolves injector contracts and their linked
-      // injector, both v2 tenant-scoped through the injectors table).
-      TxCtx ctx,
+      final TxCtx ctx,
       @NotBlank final String tenantId,
       @NotNull final ScenarioInput scenarioInput,
       @NotNull final InjectorContractSearchPaginationInput injectorContractSearchPaginationInput,
@@ -197,20 +202,22 @@ public class ScenarioService {
     Scenario scenario = computeAndCreateScenario(preparedScenario);
     this.injectService.createInjectsFromInjectorContractInput(
         null, new ArrayList<>(List.of(scenario)), injectorContractSearchPaginationInput, locale);
+    KillChainPhaseInitializer.initializeFromInjects(scenario.getInjects());
     return scenario;
   }
 
+  /** Same {@code ctx} contract as {@link #createScenarioWithInjectorContracts}. */
   @Transactional
   public List<Scenario> updateScenariosWithInjectorContracts(
-      // Unused by the method body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for this transaction (same reason as createScenarioWithInjectorContracts above).
-      TxCtx ctx,
+      final TxCtx ctx,
       @NotNull final List<String> scenarioIds,
       @NotNull final InjectorContractSearchPaginationInput injectorContractSearchPaginationInput,
       @NotBlank final String locale) {
     List<Scenario> scenarios = this.scenarioRepository.findAllById(scenarioIds);
     this.injectService.createInjectsFromInjectorContractInput(
         null, scenarios, injectorContractSearchPaginationInput, locale);
+    scenarios.forEach(
+        scenario -> KillChainPhaseInitializer.initializeFromInjects(scenario.getInjects()));
     return scenarios;
   }
 

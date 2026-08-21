@@ -26,6 +26,7 @@ import io.openaev.rest.inject.service.InjectDuplicateService;
 import io.openaev.rest.inject.service.InjectService;
 import io.openaev.rest.inject.service.InjectStatusService;
 import io.openaev.rest.inject.service.SimulationInjectService;
+import io.openaev.rest.kill_chain_phase.KillChainPhaseInitializer;
 import io.openaev.service.BulkInjectService;
 import io.openaev.service.InjectSearchService;
 import io.openaev.utils.InjectUtils;
@@ -139,10 +140,16 @@ public class SimulationInjectApi extends RestBehavior {
       resourceId = "#exerciseId",
       actionPerformed = Action.READ,
       resourceType = ResourceType.SIMULATION)
-  public Iterable<Inject> exerciseInjects(@PathVariable @NotBlank final String exerciseId) {
-    return injectRepository.findByExerciseId(exerciseId).stream()
-        .sorted(Inject.executionComparator)
-        .toList();
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases (tenant-active table),
+  // hydrated below before the open-in-view rendering.
+  public Iterable<Inject> exerciseInjects(
+      TxCtx ctx, @PathVariable @NotBlank final String exerciseId) {
+    List<Inject> injects =
+        injectRepository.findByExerciseId(exerciseId).stream()
+            .sorted(Inject.executionComparator)
+            .toList();
+    KillChainPhaseInitializer.initializeFromInjects(injects);
+    return injects;
   }
 
   @LogExecutionTime
@@ -252,16 +259,16 @@ public class SimulationInjectApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SIMULATION)
   @Transactional(rollbackFor = Exception.class)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public List<Inject> createInjectsForExercise(
-      // Unused by the handler body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for the transaction (createAndSaveInjectList resolves the injector through the v2
-      // tenant-scoped injectors table) — sibling createInjectForExercise already carries this.
       TxCtx ctx, @PathVariable String exerciseId, @Valid @RequestBody List<InjectInput> inputs) {
     Exercise exercise =
         exerciseRepository
             .findByIdAndTenantId(exerciseId, TenantContext.getCurrentTenant())
             .orElseThrow(ElementNotFoundException::new);
-    return this.injectService.createAndSaveInjectList(exercise, null, inputs);
+    List<Inject> created = this.injectService.createAndSaveInjectList(exercise, null, inputs);
+    KillChainPhaseInitializer.initializeFromInjects(created);
+    return created;
   }
 
   @PostMapping({
@@ -353,11 +360,14 @@ public class SimulationInjectApi extends RestBehavior {
       resourceId = "#injectId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.INJECT)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject updateInjectActivationForExercise(
+      TxCtx ctx,
       @PathVariable String exerciseId,
       @PathVariable String injectId,
       @Valid @RequestBody InjectUpdateActivationInput input) {
-    return simulationInjectService.updateInjectActivationForSimulation(exerciseId, injectId, input);
+    return hydrateKillChainPhases(
+        simulationInjectService.updateInjectActivationForSimulation(exerciseId, injectId, input));
   }
 
   @PutMapping({
@@ -369,9 +379,11 @@ public class SimulationInjectApi extends RestBehavior {
       resourceId = "#injectId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.INJECT)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject updateInjectTrigger(
-      @PathVariable String exerciseId, @PathVariable String injectId) {
-    return simulationInjectService.triggerInjectForSimulation(exerciseId, injectId);
+      TxCtx ctx, @PathVariable String exerciseId, @PathVariable String injectId) {
+    return hydrateKillChainPhases(
+        simulationInjectService.triggerInjectForSimulation(exerciseId, injectId));
   }
 
   @Transactional(rollbackFor = Exception.class)
@@ -383,11 +395,14 @@ public class SimulationInjectApi extends RestBehavior {
       resourceId = "#injectId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.INJECT)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject setInjectStatus(
+      TxCtx ctx,
       @PathVariable String exerciseId,
       @PathVariable String injectId,
       @Valid @RequestBody InjectUpdateStatusInput input) {
-    return simulationInjectService.setInjectStatusForSimulation(exerciseId, injectId, input);
+    return hydrateKillChainPhases(
+        simulationInjectService.setInjectStatusForSimulation(exerciseId, injectId, input));
   }
 
   @PutMapping({
@@ -399,11 +414,14 @@ public class SimulationInjectApi extends RestBehavior {
       resourceId = "#injectId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.INJECT)
+  // TxCtx scopes the kill chain phase loads behind inject_kill_chain_phases.
   public Inject updateInjectTeams(
+      TxCtx ctx,
       @PathVariable String exerciseId,
       @PathVariable String injectId,
       @Valid @RequestBody InjectTeamsInput input) {
-    return simulationInjectService.updateInjectTeamsForSimulation(exerciseId, injectId, input);
+    return hydrateKillChainPhases(
+        simulationInjectService.updateInjectTeamsForSimulation(exerciseId, injectId, input));
   }
 
   // -- BULK UPDATE --
@@ -424,11 +442,14 @@ public class SimulationInjectApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SIMULATION)
   @LogExecutionTime
+  // SUPPORTS leaves this handler without a transaction, so ctx is threaded down to the service's
+  // own @Transactional method, which is where the tenant scope must be set.
   public List<Inject> bulkUpdateInjectsForSimulation(
+      TxCtx ctx,
       @PathVariable @NotBlank final String exerciseId,
       @RequestBody @Valid final InjectBulkUpdateInputs input) {
     input.setSimulationOrScenarioId(exerciseId);
-    return bulkInjectService.bulkUpdateWithMonitoring(input);
+    return bulkInjectService.bulkUpdateWithMonitoring(ctx, input);
   }
 
   // -- BULK DELETE --
@@ -469,5 +490,11 @@ public class SimulationInjectApi extends RestBehavior {
       resourceType = ResourceType.SIMULATION)
   public void deleteInject(@PathVariable String exerciseId, @PathVariable String injectId) {
     this.simulationInjectService.deleteInject(exerciseId, injectId);
+  }
+
+  /** See {@link KillChainPhaseInitializer}: hydrate before open-in-view rendering. */
+  private static Inject hydrateKillChainPhases(Inject inject) {
+    KillChainPhaseInitializer.initializeFromInjects(List.of(inject));
+    return inject;
   }
 }

@@ -37,6 +37,7 @@ import io.openaev.rest.exception.ElementNotFoundException;
 import io.openaev.rest.exercise.form.LessonsInput;
 import io.openaev.rest.exercise.form.ScenarioTeamPlayersEnableInput;
 import io.openaev.rest.helper.RestBehavior;
+import io.openaev.rest.kill_chain_phase.KillChainPhaseInitializer;
 import io.openaev.rest.scenario.form.*;
 import io.openaev.rest.scenario.response.ScenarioOutput;
 import io.openaev.rest.team.output.TeamOutput;
@@ -146,10 +147,9 @@ public class ScenarioApi extends RestBehavior {
   // commit-time flush - the arsenal selection can create thousands of injects.
   @Transactional(propagation = Propagation.SUPPORTS)
   @AccessControl(actionPerformed = Action.CREATE, resourceType = ResourceType.SCENARIO)
+  // SUPPORTS leaves this handler without a transaction, so ctx is threaded into the service's own
+  // @Transactional method, which is where the tenant scope must be set (see the service javadoc).
   public Scenario createScenarioWithInjectorContracts(
-      // TxCtx is still declared so the resolver injects the request scope; there is no real
-      // transaction here to write the GUC into (SUPPORTS), so it is passed down manually into
-      // ScenarioService's own @Transactional method.
       TxCtx ctx, @Valid @RequestBody final ScenarioAndInjectorContractsInputs inputs) {
     return BulkOperationContext.runSuppressed(
         () ->
@@ -170,10 +170,8 @@ public class ScenarioApi extends RestBehavior {
   // commit-time flush - the arsenal selection can create thousands of injects.
   @Transactional(propagation = Propagation.SUPPORTS)
   @AccessControl(actionPerformed = Action.WRITE, resourceType = ResourceType.SCENARIO)
+  // Same SUPPORTS/ctx-threading contract as createScenarioWithInjectorContracts above.
   public List<Scenario> updateScenariosWithInjectorContracts(
-      // TxCtx is still declared so the resolver injects the request scope; there is no real
-      // transaction here to write the GUC into (SUPPORTS), so it is passed down manually into
-      // ScenarioService's own @Transactional method.
       TxCtx ctx, @Valid @RequestBody final ScenarioIdsAndInjectorContractsInputs inputs) {
     return BulkOperationContext.runSuppressed(
         () ->
@@ -190,8 +188,10 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.DUPLICATE,
       resourceType = ResourceType.SCENARIO)
-  public Scenario duplicateScenario(@PathVariable @NotBlank final String scenarioId) {
-    return scenarioService.getDuplicateScenario(scenarioId);
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases (tenant-active
+  // table), hydrated below before the open-in-view rendering.
+  public Scenario duplicateScenario(TxCtx ctx, @PathVariable @NotBlank final String scenarioId) {
+    return hydrateKillChainPhases(scenarioService.getDuplicateScenario(scenarioId));
   }
 
   @GetMapping({SCENARIO_URI, TENANT_SCENARIO_URI})
@@ -228,7 +228,9 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.READ,
       resourceType = ResourceType.SCENARIO)
-  public ScenarioOutput scenario(@PathVariable @NotBlank final String scenarioId) {
+  // TxCtx scopes the raw scenario projection, whose native query JOINs kill_chain_phases to build
+  // scenario_kill_chain_phases. The handler does not use it directly.
+  public ScenarioOutput scenario(TxCtx ctx, @PathVariable @NotBlank final String scenarioId) {
     return scenarioService.getScenarioById(scenarioId);
   }
 
@@ -316,7 +318,9 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario updateScenario(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @Valid @RequestBody final UpdateScenarioInput input) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
@@ -329,7 +333,8 @@ public class ScenarioApi extends RestBehavior {
     } else {
       scenario.setCustomDashboard(null);
     }
-    return this.scenarioService.updateScenario(scenario, currentTagList, input.isApplyTagRule());
+    return hydrateKillChainPhases(
+        this.scenarioService.updateScenario(scenario, currentTagList, input.isApplyTagRule()));
   }
 
   @DeleteMapping({SCENARIO_URI + "/{scenarioId}", TENANT_SCENARIO_URI + "/{scenarioId}"})
@@ -372,13 +377,16 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario updateScenarioTags(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @Valid @RequestBody final ScenarioUpdateTagsInput input) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
     Set<Tag> currentTagList = scenario.getTags();
     scenario.setTags(iterableToSet(this.tagRepository.findAllById(input.getTagIds())));
-    return this.scenarioService.updateScenario(scenario, currentTagList, input.isApplyTagRule());
+    return hydrateKillChainPhases(
+        this.scenarioService.updateScenario(scenario, currentTagList, input.isApplyTagRule()));
   }
 
   // -- EXPORT --
@@ -389,7 +397,10 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.SEARCH,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase hydration the export service performs before serializing the
+  // attack patterns. The handler does not use it directly.
   public void exportScenario(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @RequestParam(required = false) final boolean isWithTeams,
       @RequestParam(required = false) final boolean isWithPlayers,
@@ -411,13 +422,11 @@ public class ScenarioApi extends RestBehavior {
   @PostMapping({SCENARIO_URI + "/import", TENANT_SCENARIO_URI + "/import"})
   @Transactional
   @AccessControl(actionPerformed = Action.WRITE, resourceType = ResourceType.SCENARIO)
-  public ImportResult importScenario(
-      // Unused by the handler body; TenantScopeTransactionAspect reads it to set the tenant scope
-      // for the transaction (the V1_DataImporter resolves InjectorContract#getFirstInjector() and
-      // InjectorService#injectorTypeExists(...), both v2 tenant-scoped through the injectors
-      // table; without a scope, imported injects silently lose their injector).
-      TxCtx ctx, @RequestPart("file") @NotNull MultipartFile file) throws Exception {
-    return this.importService.handleFileImport(file, null, null);
+  // TxCtx scopes the importer's kill chain phase find-or-create and attributes the phases it
+  // creates: without it the lookup reads zero rows and the write tenant cannot be resolved.
+  public ImportResult importScenario(TxCtx ctx, @RequestPart("file") @NotNull MultipartFile file)
+      throws Exception {
+    return this.importService.handleFileImport(ctx, file, null, null);
   }
 
   // -- TEAMS --
@@ -484,12 +493,15 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario enableScenarioTeamPlayers(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String teamId,
       @Valid @RequestBody final ScenarioTeamPlayersEnableInput input) {
-    return this.scenarioService.enableAddScenarioTeamPlayer(
-        scenarioId, teamId, input.getPlayersIds());
+    return hydrateKillChainPhases(
+        this.scenarioService.enableAddScenarioTeamPlayer(
+            scenarioId, teamId, input.getPlayersIds()));
   }
 
   @Transactional(rollbackFor = Exception.class)
@@ -501,11 +513,14 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario disableScenarioTeamPlayers(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String teamId,
       @Valid @RequestBody final ScenarioTeamPlayersEnableInput input) {
-    return this.scenarioService.disablePlayers(scenarioId, teamId, input.getPlayersIds());
+    return hydrateKillChainPhases(
+        this.scenarioService.disablePlayers(scenarioId, teamId, input.getPlayersIds()));
   }
 
   @Transactional(rollbackFor = Exception.class)
@@ -517,11 +532,14 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario addScenarioTeamPlayers(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String teamId,
       @Valid @RequestBody final ScenarioTeamPlayersEnableInput input) {
-    return this.scenarioService.addScenarioPlayer(scenarioId, teamId, input.getPlayersIds());
+    return hydrateKillChainPhases(
+        this.scenarioService.addScenarioPlayer(scenarioId, teamId, input.getPlayersIds()));
   }
 
   @Transactional(rollbackFor = Exception.class)
@@ -533,7 +551,9 @@ public class ScenarioApi extends RestBehavior {
       resourceId = "#scenarioId",
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario removeScenarioTeamPlayers(
+      TxCtx ctx,
       @PathVariable @NotBlank final String scenarioId,
       @PathVariable @NotBlank final String teamId,
       @Valid @RequestBody final ScenarioTeamPlayersEnableInput input) {
@@ -544,7 +564,8 @@ public class ScenarioApi extends RestBehavior {
     Iterable<User> teamUsers = userRepository.findAllById(input.getPlayersIds());
     team.getUsers().removeAll(fromIterable(teamUsers));
     teamRepository.save(team);
-    return this.scenarioService.disablePlayers(scenarioId, teamId, input.getPlayersIds());
+    return hydrateKillChainPhases(
+        this.scenarioService.disablePlayers(scenarioId, teamId, input.getPlayersIds()));
   }
 
   // -- RECURRENCE --
@@ -626,8 +647,9 @@ public class ScenarioApi extends RestBehavior {
       actionPerformed = Action.WRITE,
       resourceType = ResourceType.SCENARIO)
   @Transactional(rollbackFor = Exception.class)
+  // TxCtx scopes the kill chain phase loads behind scenario_kill_chain_phases.
   public Scenario updateScenarioLessons(
-      @PathVariable String scenarioId, @Valid @RequestBody LessonsInput input) {
+      TxCtx ctx, @PathVariable String scenarioId, @Valid @RequestBody LessonsInput input) {
     Scenario scenario = this.scenarioService.scenario(scenarioId);
     // Partial update: absent fields keep their current value (older API consumers
     // only send lessons_anonymized and must not reset the enabled flag).
@@ -637,7 +659,7 @@ public class ScenarioApi extends RestBehavior {
     if (input.getLessonsEnabled() != null) {
       scenario.setLessonsEnabled(input.getLessonsEnabled());
     }
-    return scenarioRepository.save(scenario);
+    return hydrateKillChainPhases(scenarioRepository.save(scenario));
   }
 
   @PostMapping({
@@ -805,6 +827,16 @@ public class ScenarioApi extends RestBehavior {
   @Transactional
   public List<Document> documents(@PathVariable String scenarioId) {
     return this.documentService.documentsForScenario(scenarioId);
+  }
+
+  /**
+   * {@code scenario_kill_chain_phases} walks the scenario's injects down to the LAZY attack-pattern
+   * phases. See {@link KillChainPhaseInitializer}: hydrate them here, inside the scoped
+   * transaction, or open-in-view rendering serializes an empty list.
+   */
+  private static Scenario hydrateKillChainPhases(Scenario scenario) {
+    KillChainPhaseInitializer.initializeFromInjects(scenario.getInjects());
+    return scenario;
   }
 
   // end region

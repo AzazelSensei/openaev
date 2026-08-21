@@ -120,8 +120,10 @@ public class InjectorContractApi extends RestBehavior {
   })
   @Transactional
   @AccessControl(actionPerformed = Action.SEARCH, resourceType = ResourceType.INJECTOR_CONTRACT)
+  // TxCtx scopes getKillChainPhaseCounts, which INNER JOINs the tenant-active kill_chain_phases
+  // table: without a scope the facet would report zero for every phase.
   public InjectorContractFacetCountsOutput getFacetCounts(
-      @RequestBody @Valid final InjectorContractSearchPaginationInput input) {
+      TxCtx ctx, @RequestBody @Valid final InjectorContractSearchPaginationInput input) {
     SearchPaginationInput filtered = handleArchitectureFilter(input);
     return new InjectorContractFacetCountsOutput(
         injectorContractService.getPlatformCounts(filtered),
