@@ -1,13 +1,14 @@
-import { SecurityOutlined } from '@mui/icons-material';
-import { Box, Button, Checkbox, Divider } from '@mui/material';
+import { LockOutlined, SecurityOutlined } from '@mui/icons-material';
+import { Box, Button, Checkbox, Divider, Tooltip } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { type FC, useEffect, useState } from 'react';
+import { type FC, useEffect, useMemo, useState } from 'react';
 
 import { fetchRoles } from '../../../../../actions/roles/roles-actions';
 import Drawer from '../../../../../components/common/Drawer';
 import { useFormatter } from '../../../../../components/i18n';
 import { type RoleOutput } from '../../../../../utils/api-types';
 import { useAppDispatch } from '../../../../../utils/hooks';
+import useAuth from '../../../../../utils/hooks/useAuth';
 
 interface GroupManageRolesProps {
   initialState: string[];
@@ -29,11 +30,26 @@ const GroupManageRoles: FC<GroupManageRolesProps> = (
   const { t } = useFormatter();
   const theme = useTheme();
   const dispatch = useAppDispatch();
+  const { me } = useAuth();
 
   const [roles, setRoles] = useState<RoleOutput[]>([]);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>(initialState);
 
-  const handleToggleRole = (roleId: string) => {
+  const userCapabilities = useMemo(() => new Set<string>((me.user_capabilities ?? []) as string[]), [me.user_capabilities]);
+
+  const getMissingCapabilities = (role: RoleOutput): string[] => {
+    const roleCapabilities = role.role_capabilities ?? [];
+    return roleCapabilities.filter(capability => !userCapabilities.has(capability));
+  };
+
+  const isRoleLocked = (role: RoleOutput): boolean => getMissingCapabilities(role).length > 0;
+
+  const handleToggleRole = (role: RoleOutput) => {
+    if (isRoleLocked(role)) {
+      return;
+    }
+
+    const roleId = role.role_id;
     setSelectedRoleIds(prev =>
       prev.includes(roleId)
         ? prev.filter(id => id !== roleId)
@@ -85,10 +101,25 @@ const GroupManageRoles: FC<GroupManageRolesProps> = (
               >
                 <SecurityOutlined />
                 <p>{role.role_name}</p>
+                {isRoleLocked(role) && (
+                  <Tooltip
+                    title={t(
+                      'The current user cannot add or remove this role because they do not have the required capabilities',
+                    )}
+                  >
+                    <LockOutlined
+                      sx={{
+                        color: 'text.disabled',
+                        fontSize: 16,
+                      }}
+                    />
+                  </Tooltip>
+                )}
               </div>
               <Checkbox
+                disabled={isRoleLocked(role)}
                 checked={selectedRoleIds.includes(role.role_id)}
-                onChange={() => handleToggleRole(role.role_id)}
+                onChange={() => handleToggleRole(role)}
               />
             </Box>
             <Divider />

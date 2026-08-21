@@ -212,6 +212,7 @@ class GroupPopoverComponent extends Component {
         </Drawer>
         <GroupManageUsers
           initialState={this.state.usersIds}
+          groupRoleIds={this.state.rolesIds}
           groupName={group.group_name}
           open={this.state.openUsers}
           onClose={this.handleCloseUsers.bind(this)}

@@ -2894,7 +2894,7 @@
   "Refine the current design, e.g. match a brand or add a logo": "Refine the current design, e.g. match a brand or add a logo",
   "Refine the existing logic": "Refine the existing logic",
   "Refine the logic": "Refine the logic",
-  "Refine this scenario's existing logic: the orchestrator keeps the current attack path and continues from it, applying your new instruction below - adding, adjusting or removing only what is needed. An AI-built scenario reopens its full reasoning history so you can follow up. Nothing runs while building.": "Perfecciona la lógica existente de este escenario: el orquestador mantiene la ruta de ataque actual y continúa a partir de ella, aplicando tus nuevas instrucciones que figuran a continuación —añadiendo, ajustando o eliminando solo lo necesario—. Un escenario creado por IA vuelve a abrir todo su historial de razonamiento para que puedas realizar un seguimiento. No se ejecuta nada durante la creación.",
+  "Refine this scenario's existing logic: the orchestrator keeps the current attack path and continues from it, applying your new instruction below - adding, adjusting or removing only what is needed. An AI-built scenario reopens its full reasoning history so you can follow up. Nothing runs while building.": "Perfecciona la lógica existente de este escenario: el orquestador mantiene la ruta de ataque actual y continúa a partir de ella, aplicando tu nueva instrucción que figura a continuación —añadiendo, ajustando o eliminando solo lo necesario—. Un escenario creado por IA vuelve a abrir todo su historial de razonamiento para que puedas hacer un seguimiento. No se ejecuta nada durante la creación.",
   "Refresh": "Actualizar",
   "Refresh preview": "Refresh preview",
   "Regenerate": "Regenerate",
