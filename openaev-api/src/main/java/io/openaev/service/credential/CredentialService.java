@@ -43,6 +43,9 @@ import org.springframework.util.CollectionUtils;
 @Transactional(rollbackFor = Exception.class)
 public class CredentialService {
 
+  /** Scope granted by default to a GCP credential: the whole cloud platform. */
+  public static final String GCP_DEFAULT_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
+
   private final CredentialMapper credentialMapper;
   private final TagRepository tagRepository;
 
@@ -301,6 +304,88 @@ public class CredentialService {
                     null,
                     null,
                     null,
+                    null))),
+        new CredentialContractOutput(
+            CredentialSecretReference.CREDENTIAL_TYPE.CLOUD_GCP,
+            CredentialSecretReference.CREDENTIAL_AUTH_METHOD.GCP_SERVICE_ACCOUNT,
+            List.of(
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_scope",
+                    CredentialContractOutput.CredentialContractFieldType.text,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    GCP_DEFAULT_SCOPE),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_private_key_json",
+                    CredentialContractOutput.CredentialContractFieldType.file,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_project_id",
+                    CredentialContractOutput.CredentialContractFieldType.text,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null))),
+        new CredentialContractOutput(
+            CredentialSecretReference.CREDENTIAL_TYPE.CLOUD_GCP,
+            CredentialSecretReference.CREDENTIAL_AUTH_METHOD.GCP_OAUTH2,
+            List.of(
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_scope",
+                    CredentialContractOutput.CredentialContractFieldType.text,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    GCP_DEFAULT_SCOPE),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_oauth_client_id",
+                    CredentialContractOutput.CredentialContractFieldType.text,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_oauth_client_secret",
+                    CredentialContractOutput.CredentialContractFieldType.password,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_oauth_refresh_token",
+                    CredentialContractOutput.CredentialContractFieldType.password,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                new CredentialContractOutput.CredentialContractField(
+                    "gcp_project_id",
+                    CredentialContractOutput.CredentialContractFieldType.text,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
                     null))));
   }
 
@@ -369,9 +454,12 @@ public class CredentialService {
    *
    * @param input credential input payload
    * @param tenantId tenant identifier
+   * @param gcpPrivateKeyJson raw bytes of the uploaded GCP service account key file, null when the
+   *     request carries no such part
    * @return created credential reference
    */
-  public CredentialSecretReference createCredential(CredentialInput input, String tenantId) {
+  public CredentialSecretReference createCredential(
+      CredentialInput input, String tenantId, byte[] gcpPrivateKeyJson) {
     SecretsProvider provider = secretsProviderResolver.resolveLocalProvider(tenantId);
 
     // Build Credential Reference
@@ -380,7 +468,8 @@ public class CredentialService {
 
     // Store credential reference with it's secret
     return (CredentialSecretReference)
-        provider.store(credential, convertCredentialInputToSecretStoreRequest(input));
+        provider.store(
+            credential, convertCredentialInputToSecretStoreRequest(input, gcpPrivateKeyJson));
   }
 
   /**
@@ -388,9 +477,12 @@ public class CredentialService {
    *
    * @param credentialId credential identifier
    * @param input credential update payload
+   * @param gcpPrivateKeyJson raw bytes of the uploaded GCP service account key file; null means
+   *     "key left untouched", so the stored one is kept
    * @return updated credential full output
    */
-  public CredentialFullOutput updateCredential(String credentialId, CredentialInput input) {
+  public CredentialFullOutput updateCredential(
+      String credentialId, CredentialInput input, byte[] gcpPrivateKeyJson) {
 
     CredentialSecretReference credential = getCredentialById(credentialId);
     SecretsProvider secretProvider =
@@ -398,7 +490,8 @@ public class CredentialService {
             credential.getTenant().getId(), credential.getConnectorInstanceId());
 
     applyMetadataInputToCredential(credential, input);
-    secretProvider.update(credential, convertCredentialInputToSecretStoreRequest(input));
+    secretProvider.update(
+        credential, convertCredentialInputToSecretStoreRequest(input, gcpPrivateKeyJson));
 
     SecretMetadata secretMetadata = secretProvider.getSecretMetadata(credential);
 
@@ -429,7 +522,8 @@ public class CredentialService {
     credential.setCredentialType(input.credentialType());
   }
 
-  private SecretStoreRequest convertCredentialInputToSecretStoreRequest(CredentialInput input) {
+  private SecretStoreRequest convertCredentialInputToSecretStoreRequest(
+      CredentialInput input, byte[] gcpPrivateKeyJson) {
     return new SecretStoreRequest(
         input.credentialUsername(),
         input.credentialPassword(),
@@ -448,7 +542,13 @@ public class CredentialService {
         input.azureClientId(),
         input.azureClientSecret(),
         input.azureTenantId(),
-        input.azureSubscriptionId());
+        input.azureSubscriptionId(),
+        input.gcpScope(),
+        input.gcpProjectId(),
+        gcpPrivateKeyJson,
+        input.gcpOauthClientId(),
+        input.gcpOauthClientSecret(),
+        input.gcpOauthRefreshToken());
   }
 
   /**
