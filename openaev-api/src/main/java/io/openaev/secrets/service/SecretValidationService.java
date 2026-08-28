@@ -53,7 +53,9 @@ public class SecretValidationService {
   public static final Set<CREDENTIAL_AUTH_METHOD> VALIDATABLE_AUTH_METHODS =
       EnumSet.of(
           CREDENTIAL_AUTH_METHOD.AZURE_SERVICE_PRINCIPAL,
-          CREDENTIAL_AUTH_METHOD.AZURE_MANAGED_IDENTITY);
+          CREDENTIAL_AUTH_METHOD.AZURE_MANAGED_IDENTITY,
+          CREDENTIAL_AUTH_METHOD.GCP_SERVICE_ACCOUNT,
+          CREDENTIAL_AUTH_METHOD.GCP_OAUTH2);
 
   /**
    * Oldest first, id as tie-breaker. Without the id the order of equal {@code lastVerifiedAt} rows
